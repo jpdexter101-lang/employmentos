@@ -1,0 +1,7 @@
+{
+  "healthcare": ["healthcare", "health care", "patient", "patients", "clinical", "hipaa", "telehealth", "hospital", "hospitals", "medical billing"],
+  "education": ["education", "education technology", "edtech", "school", "schools", "university", "teacher", "children", "childcare", "child care", "k-12", "preschool", "youth"],
+  "government": ["security clearance", "public trust", "dod", "federal agency", "government", "defense", "government contractor", "department of defense", "defense contractor", "federal government", "top secret clearance"],
+  "banking": ["bank", "banking", "financial services", "credit union", "fintech", "mortgage", "investment banking"],
+  "gaming": ["gaming", "gambling", "casino", "sportsbook", "sports betting", "video games", "igaming"]
+}

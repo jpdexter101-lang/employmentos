@@ -21,7 +21,7 @@ const ghJob = (id: number, title: string, location: string, body: string) => ({
   location: { name: location },
   absolute_url: `https://job-boards.greenhouse.io/examplehealth/jobs/${id}`,
   company_name: "Example Health",
-  first_published: "2026-12-01T10:00:00-05:00",
+  first_published: new Date(Date.now() - 86400000).toISOString(),
   // Greenhouse escapes its HTML once more.
   content: body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
 });
@@ -76,7 +76,7 @@ const ASHBY = {
       applyUrl: "https://jobs.ashbyhq.com/exampleremote/bbbb-2222/application",
       descriptionPlain: "Requirements\n- 1+ years of help desk experience\n- Active Directory and Windows 11\n- Ticketing systems such as Jira",
       compensation: { scrapeableCompensationSalarySummary: "$50K - $60K" },
-      publishedAt: "2026-12-02T00:00:00.000+00:00",
+      publishedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
     },
     { id: "hidden-1", title: "Unlisted job", isListed: false, jobUrl: "https://jobs.ashbyhq.com/exampleremote/hidden-1" },
   ],
@@ -317,5 +317,53 @@ describe("[T16] finding jobs", () => {
     const r = await call("POST", "/api/jobs/search", me);
     expect(r.statusCode).toBe(409);
     expect((r.json() as { message: string }).message).toMatch(/Confirm at least one job/);
+  });
+});
+
+describe("Private search filters", () => {
+  it("persists exclusions, shows exact evidence and restores a saved job when filters change", async () => {
+    const me = await jordan("filters@example.test");
+    const other = await signIn("other-filter@example.test");
+    const base = { titles: ["IT Support Technician"], location: "Fableville, CA", remoteOk: true, relocate: false };
+    const filters = {
+      ...base, homeState: "California", timeZone: "Pacific", minHourly: 24.25,
+      maxAgeDays: 14, maxYearsRequired: 2, excludeIndustries: ["government"], excludeKeywords: ["overnight"],
+    };
+    expect((await call("PUT", "/api/jobs/preferences", me, filters)).statusCode).toBe(200);
+    // A legacy client editing just titles and location must not clear advanced preferences.
+    await call("PUT", "/api/jobs/preferences", me, base);
+    const overview = async () => (await call("GET", "/api/jobs/overview", me)).json();
+    expect((await overview()).preferences).toMatchObject({ ...filters, homeState: "CA" });
+    const quote = "We are unable to work with candidates from the states of California and Alaska.";
+    const pasted = await call("POST", "/api/jobs/paste", me, {
+      title: "IT Support Technician", company: "Fictional Widgets", location: "Remote, United States",
+      text: "Answer calls. ".repeat(650) + quote + " Pay is $52,000 - $68,000.",
+    });
+    expect(pasted.statusCode).toBe(201);
+    const { postingId } = pasted.json();
+    const search = async () => {
+      const response = await call("POST", "/api/jobs/search", me);
+      expect(response.statusCode).toBe(200);
+    };
+    await search();
+    expect((await jobs(me)).some(j => j.postingId === postingId)).toBe(false);
+    expect((await jobs(me, "?saved=1")).some(j => j.postingId === postingId)).toBe(false);
+    const filtered = await jobs(me, "?filtered=1");
+    expect((await overview()).filteredCount).toBe(filtered.length);
+    const hidden = filtered.find(j => j.postingId === postingId);
+    expect(hidden).toMatchObject({ filtered: true, hourlyPay: "$25.00 to $32.69/hr" });
+    expect(hidden?.gaps.some(g => g.text.includes(quote))).toBe(true);
+    expect(await jobs(other, "?filtered=1")).toEqual([]);
+    await call("PUT", "/api/jobs/preferences", me, { ...filters, homeState: "NY" });
+    await search();
+    expect((await jobs(me, "?saved=1")).find(j => j.postingId === postingId)).toMatchObject({ filtered: false });
+  });
+
+  it("rejects invalid filter values", async () => {
+    const me = await signIn("bounds@example.test");
+    const base = { titles: [], location: null, remoteOk: true, relocate: false };
+    for (const fields of [{ maxAgeDays: 0 }, { minHourly: -1 }, { maxYearsRequired: -2 }, { timeZone: "fake" }, { excludeIndustries: ["unknown"] }]) {
+      expect((await call("PUT", "/api/jobs/preferences", me, { ...base, ...fields })).statusCode).toBe(400);
+    }
   });
 });

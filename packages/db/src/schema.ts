@@ -197,6 +197,13 @@ export const workPreferences = pgTable("work_preferences", {
   arrangements: jsonb("arrangements").$type<string[]>().notNull().default([]),
   location: text("location"),
   radiusKm: integer("radius_km"),
+  homeState: text("home_state"),
+  timeZone: text("time_zone"),
+  excludeIndustries: jsonb("exclude_industries").$type<string[]>().notNull().default([]),
+  excludeKeywords: jsonb("exclude_keywords").$type<string[]>().notNull().default([]),
+  maxYearsRequired: integer("max_years_required"),
+  minHourlyCents: integer("min_hourly_cents"),
+  maxAgeDays: integer("max_age_days").notNull().default(21),
   schedule: text("schedule"),
   travel: text("travel"),
   openToRelocation: boolean("open_to_relocation"),
@@ -343,6 +350,8 @@ export const jobFollows = pgTable("job_follows", {
 });
 
 export interface MatchNote {
+  decision?: "keep" | "flag" | "drop";
+  quote?: string;
   text: string;
   kind: "title" | "skill" | "experience" | "education" | "location" | "pay" | "other";
 }
@@ -351,6 +360,8 @@ export const jobMatches = pgTable("job_matches", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull(),
   postingId: uuid("posting_id").notNull(),
+  filtered: boolean("filtered").notNull().default(false),
+  hourlyPay: text("hourly_pay"),
   tier: text("tier", { enum: MATCH_TIERS }).notNull(),
   score: real("score").notNull(),
   reasons: jsonb("reasons").$type<MatchNote[]>().notNull().default([]),

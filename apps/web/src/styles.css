@@ -1370,3 +1370,23 @@ a.btn {
   padding: 10px;
   border-radius: 8px;
 }
+
+.job-filters { margin: 16px 0; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.job-filters fieldset { min-width: 0; border: 0; padding: 0; margin: 16px 0; }
+.job-filters legend, .job-filters .form-grid label { font-weight: 600; }
+.job-filters .field-check { min-height: 44px; }
+.job-filters input[type=number] {
+  font: inherit;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--muted);
+  color: var(--text);
+  background: var(--surface);
+  min-height: 44px;
+  width: 100%;
+}
+.filtered-count { min-height: 44px; }
+.filtered-count[aria-pressed=true] { font-weight: 700; }
+@media (min-width: 640px) {
+  .job-filters .form-grid .field:not(:last-child) { grid-column: auto; }
+}

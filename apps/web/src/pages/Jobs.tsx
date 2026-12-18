@@ -1,3 +1,4 @@
+import { JobFilters, readFilters } from "./JobFilters.tsx";
 import { SearchNotes } from "./Setup.tsx";
 import { inDemo, screenLink } from "../demo.ts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { api, ApiError, type Me } from "../api.ts";
 
 type Tier = "qualified" | "close" | "stretch";
 interface Note {
+  decision?: "keep" | "flag" | "drop";
   text: string;
   kind: string;
 }
@@ -13,6 +15,8 @@ export interface JobMatch {
   id: string;
   postingId: string;
   tier: Tier;
+  filtered?: boolean;
+  hourlyPay?: string | null;
   score: number;
   reasons: Note[];
   gaps: Note[];
@@ -34,7 +38,8 @@ interface Overview {
   lastChecked: string | null;
   checking: boolean;
   counts: Partial<Record<Tier, number>>;
-  preferences: { titles: string[]; location: string | null; remoteOk: boolean; relocate: boolean; saved: boolean; shift?: string; pay?: string };
+  filteredCount?: number;
+  preferences: JobFilters & { titles: string[]; location: string | null; remoteOk: boolean; relocate: boolean; saved: boolean; shift?: string; pay?: string };
 }
 interface Employer {
   id: string;
@@ -86,24 +91,33 @@ function JobCard({ job, onChange }: { job: JobMatch; onChange: (msg: string) => 
     }
     setOpen(!open);
   };
+  const warnings = job.gaps.filter(g => g.decision !== "drop");
   const where = [job.location, job.remote && !/remote/i.test(job.location ?? "") ? "Remote" : null].filter(Boolean).join(" · ");
   return (
     <article className="job" aria-label={job.title}>
       <div className="job-head">
         <h2 className="job-title">{job.title}</h2>
-        <span className={`pill tier-${job.tier}`}>{TIERS.find((t) => t.id === job.tier)!.label}</span>
+        {job.filtered ? <span className="pill pill-check">Filtered</span> : <span className={`pill tier-${job.tier}`}>{TIERS.find((t) => t.id === job.tier)!.label}</span>}
       </div>
       <p className="job-meta">
         <strong>{job.company}</strong>
         {where && <> · {where}</>}
-        {job.payText && <> · {job.payText}</>}
+        {(job.hourlyPay || job.payText) && <> &middot; {job.hourlyPay || job.payText}</>}
         {job.shift && <> &middot; {job.shift} shift</>}
         {job.pasted && <> · Added by you</>}
         {job.closed && <> · No longer listed</>}
       </p>
+      {job.filtered && (
+        <div className="job-notes job-gaps">
+          <p className="job-notes-title">Why it was hidden</p>
+          <ul>
+            {job.gaps.filter(g => g.decision === "drop").map((g, i) => <li key={i}>{g.text}</li>)}
+          </ul>
+        </div>
+      )}
       {job.reasons.length > 0 && (
         <div className="job-notes">
-          <p className="job-notes-title">Why it fits</p>
+          <p className="job-notes-title">{job.filtered ? "Other evidence" : "Why it fits"}</p>
           <ul>
             {job.reasons.map((r, i) => (
               <li key={i}>{r.text}</li>
@@ -111,20 +125,20 @@ function JobCard({ job, onChange }: { job: JobMatch; onChange: (msg: string) => 
           </ul>
         </div>
       )}
-      {job.gaps.length > 0 && (
+      {warnings.length > 0 && (
         <div className="job-notes job-gaps">
-          <p className="job-notes-title">What may be missing</p>
+          <p className="job-notes-title">What to check</p>
           <ul>
-            {job.gaps.map((r, i) => (
+            {warnings.map((r, i) => (
               <li key={i}>{r.text}</li>
             ))}
           </ul>
         </div>
       )}
       <div className="row-actions job-actions">
-        <a className="btn btn-primary" aria-label={`Prepare application for ${job.title} at ${job.company}`} href={screenLink(`/apply?job=${job.postingId}`)}>
+        {!job.filtered && <a className="btn btn-primary" aria-label={`Prepare application for ${job.title} at ${job.company}`} href={screenLink(`/apply?job=${job.postingId}`)}>
           Prepare application
-        </a>
+        </a>}
         <button type="button" className="btn" aria-label={`${open ? "Hide" : "Read"} post for ${job.title} at ${job.company}`} aria-expanded={open} aria-controls={bodyId} onClick={() => void toggle()}>
           {open ? "Hide post" : "Read post"}
         </button>
@@ -186,7 +200,7 @@ function Results({ jobs, onChange }: { jobs: JobMatch[]; onChange: (message: str
               aria-controls="match-detail" onClick={() => setSelected(job.id)}>
               <strong>{job.title}</strong>
               <span>{job.company}</span>
-              <span className="muted small">{[job.location, job.remote && !/remote/i.test(job.location ?? "") && "Remote", job.payText, job.shift].filter(Boolean).join(" \u00b7 ")}</span>
+              <span className="muted small">{[job.location, job.remote && !/remote/i.test(job.location ?? "") && "Remote", job.hourlyPay || job.payText || "Pay not posted", job.shift].filter(Boolean).join(" \u00b7 ")}</span>
               {job.closed && <span>No longer listed</span>}
             </button>
             {job.id === active.id && <a className="skip-link" href="#match-detail" onClick={inDemo ? e => { e.preventDefault(); document.getElementById("match-detail")?.focus(); } : undefined}>Skip to job details</a>}
@@ -211,7 +225,7 @@ function Preferences({ prefs, onSaved }: { prefs: Overview["preferences"]; onSav
   const [busy, setBusy] = useState(false);
   const save = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (inDemo && !e.currentTarget.reportValidity()) return;
+    if (!e.currentTarget.reportValidity()) return;
     setBusy(true);
     setError(null);
     try {
@@ -222,7 +236,7 @@ function Preferences({ prefs, onSaved }: { prefs: Overview["preferences"]; onSav
           location: location.trim() || null,
           remoteOk,
           relocate,
-          ...(inDemo ? { shift, pay } : {}),
+          ...(inDemo ? { shift, pay } : readFilters(e.currentTarget)),
         },
       });
       onSaved();
@@ -272,6 +286,7 @@ function Preferences({ prefs, onSaved }: { prefs: Overview["preferences"]; onSav
         <input id="pref-move" type="checkbox" checked={relocate} onChange={(e) => setRelocate(e.currentTarget.checked)} />
         <label htmlFor="pref-move">I would move for the right job</label>
       </div>
+      {!inDemo && <JobFilters prefs={prefs} />}
       {error && (
         <p className="field-error" role="alert">
           {error}
@@ -286,7 +301,7 @@ function Preferences({ prefs, onSaved }: { prefs: Overview["preferences"]; onSav
   );
 }
 
-function BringYourOwn({ onAdded }: { onAdded: (msg: string) => void }) {
+function BringYourOwn({ onAdded }: { onAdded: (msg: string, filtered: boolean) => void }) {
   const [mode, setMode] = useState<"link" | "text">("link");
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
@@ -300,7 +315,7 @@ function BringYourOwn({ onAdded }: { onAdded: (msg: string) => void }) {
     setBusy(true);
     setError(null);
     try {
-      await api("/api/jobs/paste", {
+      const { filtered } = await api<{ filtered: boolean }>("/api/jobs/paste", {
         body: mode === "link" ? { url } : { title, company, location: location || null, text, url: url || null },
       });
       setUrl("");
@@ -308,7 +323,7 @@ function BringYourOwn({ onAdded }: { onAdded: (msg: string) => void }) {
       setCompany("");
       setLocation("");
       setText("");
-      onAdded("Added. You will find it under Saved, with how well it fits.");
+      onAdded(filtered ? "Saved, but hidden by your filters." : "Added to Saved.", filtered);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not add that job.");
     } finally {
@@ -439,7 +454,7 @@ function Employers({ onAdded }: { onAdded: (msg: string) => void }) {
 
 export function Jobs({ me }: { me: Me | null | undefined }) {
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [tab, setTab] = useState<Tier | "saved">("qualified");
+  const [tab, setTab] = useState<Tier | "saved" | "filtered">("qualified");
   const [list, setList] = useState<JobMatch[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -456,13 +471,14 @@ export function Jobs({ me }: { me: Me | null | undefined }) {
     setOverview(o);
     return o;
   }, []);
-  const loadList = useCallback(async (t: Tier | "saved", refresh = false) => {
+  const loadList = useCallback(async (t: Tier | "saved" | "filtered", refresh = false, offset = 0) => {
     const id = ++request.current;
     setListError(false);
-    if (!refresh) setList(null);
+    if (!refresh && !offset) setList(null);
     try {
-      const response = await api<{ jobs: JobMatch[] }>(t === "saved" ? "/api/jobs?saved=1" : `/api/jobs?tier=${t}`);
-      if (id === request.current) setList(response.jobs);
+      const query = t === "filtered" ? `filtered=1&offset=${offset}` : t === "saved" ? "saved=1" : `tier=${t}`;
+      const response = await api<{ jobs: JobMatch[] }>(`/api/jobs?${query}`);
+      if (id === request.current) setList(previous => offset ? [...(previous ?? []), ...response.jobs] : response.jobs);
     } catch {
       if (id === request.current) {
         setList([]);
@@ -538,7 +554,7 @@ export function Jobs({ me }: { me: Me | null | undefined }) {
     await Promise.all([loadOverview(), loadList(tab, true)]);
   };
   const countFor = (t: Tier | "saved") => (t === "saved" ? null : (overview?.counts[t] ?? 0));
-  const current = TIERS.find((t) => t.id === tab)!;
+  const current = tab === "filtered" ? { help: "Excluded by your latest search. Edit search to change your filters." } : TIERS.find((t) => t.id === tab)!;
 
   const prefs = overview?.preferences;
   const summary = prefs && [
@@ -557,13 +573,14 @@ export function Jobs({ me }: { me: Me | null | undefined }) {
       {!inDemo && <SearchNotes id={me.id} />}
       {inDemo && <p className="small muted">Try Edit search for shift and pay. Fit examples use Sam's original profile, without live AI.</p>}
       <div hidden={!adding} id="add-job">
-        <BringYourOwn onAdded={(message) => {
+        <BringYourOwn onAdded={(message, filtered) => {
           setAdding(false);
           add.current?.focus();
           setNotice(message);
-          setTab("saved");
+          const view = filtered ? "filtered" : "saved";
+          setTab(view);
           void loadOverview();
-          void loadList("saved");
+          void loadList(view);
         }} />
       </div>
       {prefs && (
@@ -623,6 +640,14 @@ export function Jobs({ me }: { me: Me | null | undefined }) {
           </button>
         ))}
       </div>
+      {Boolean(overview?.filteredCount) && (
+        <button type="button" className="link-btn filtered-count" aria-pressed={tab === "filtered"} onClick={() => {
+          setTab("filtered");
+          void loadList("filtered");
+        }}>
+          Hidden by your filters: {overview?.filteredCount} {tab === "filtered" ? "(showing)" : "(view jobs)"}
+        </button>
+      )}
       <p className="small muted">{current.help}</p>
 
       {listError ? (
@@ -631,7 +656,7 @@ export function Jobs({ me }: { me: Me | null | undefined }) {
         <p aria-live="polite">Loading…</p>
       ) : list.length === 0 ? (
         <p className="empty">
-          {tab === "saved"
+          {tab === "filtered" ? "No jobs hidden by your filters." : tab === "saved"
             ? "Nothing saved yet."
             : overview?.lastChecked
               ? "No jobs here right now. Try adding more roles you would do, or allow remote work."
@@ -641,6 +666,9 @@ export function Jobs({ me }: { me: Me | null | undefined }) {
         <Results jobs={list} onChange={(message) => void changed(message)} />
       )}
 
+      {tab === "filtered" && list && list.length > 0 && list.length < (overview?.filteredCount ?? 0) && (
+        <button className="btn" type="button" onClick={() => void loadList("filtered", true, list.length)}>Show more hidden jobs</button>
+      )}
       {!inDemo && <Employers onAdded={(m) => setNotice(m)} />}
     </main>
   );

@@ -175,7 +175,7 @@ export function parseGreenhouse(json: unknown, company: string): NormalPosting[]
         url: httpsUrl(o.absolute_url),
         applyUrl: httpsUrl(o.absolute_url),
         description: content,
-        postedAt: date(o.first_published) ?? date(o.updated_at),
+        postedAt: date(o.first_published),
       });
     })
     .filter((x): x is NormalPosting => x !== null);

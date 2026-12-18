@@ -1,3 +1,5 @@
+import { stateCode, timeZone } from "./eligibility.ts";
+import industries from "./industries.json" with { type: "json" };
 import { schema, withUser, type DatabaseHandle, type UserTx } from "@eos/db";
 import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -19,6 +21,13 @@ const prefsBody = z
     location: z.string().trim().max(200).nullable(),
     remoteOk: z.boolean(),
     relocate: z.boolean(),
+    homeState: z.string().trim().refine(s => Boolean(stateCode(s))).nullable().optional(),
+    timeZone: z.string().trim().refine(s => Boolean(timeZone(s))).nullable().optional(),
+    excludeIndustries: z.array(z.string().refine(s => Object.hasOwn(industries, s))).max(5).optional(),
+    excludeKeywords: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+    maxYearsRequired: z.number().int().min(0).max(99).nullable().optional(),
+    minHourly: z.number().min(0).max(1000000).nullable().optional(),
+    maxAgeDays: z.number().int().min(1).max(3650).optional(),
   })
   .strict();
 const urlBody = z.object({ url: z.string().trim().min(8).max(2000) }).strict();
@@ -66,10 +75,13 @@ export async function registerJobs(app: FastifyInstance, opts: { db: DatabaseHan
       const counts = await tx
         .select({ tier: jobMatches.tier, n: sql<number>`count(*)::int` })
         .from(jobMatches)
-        .where(ne(jobMatches.status, "hidden"))
+        .where(and(ne(jobMatches.status, "hidden"), eq(jobMatches.filtered, false)))
         .groupBy(jobMatches.tier);
+      const [hidden] = await tx.select({ n: sql<number>`count(*)::int` }).from(jobMatches)
+        .where(and(eq(jobMatches.filtered, true), ne(jobMatches.status, "hidden")));
       const fetched = boards.map((b) => b.lastFetchedAt).filter((d): d is Date => !!d);
       return {
+        filteredCount: hidden?.n ?? 0,
         employers: boards.length,
         openJobs: boards.reduce((s, b) => s + b.jobCount, 0),
         lastChecked: fetched.length ? new Date(Math.min(...fetched.map((d) => d.getTime()))) : null,
@@ -83,13 +95,20 @@ export async function registerJobs(app: FastifyInstance, opts: { db: DatabaseHan
   app.put("/api/jobs/preferences", async (req, reply) => {
     if (!req.user) return fail(reply, 401, "signed_out", "You are signed out.");
     const parsed = prefsBody.safeParse(req.body);
-    if (!parsed.success) return fail(reply, 400, "invalid", "Check the roles and place you entered.");
+    if (!parsed.success) return fail(reply, 400, "invalid", "Check your search filters. Use a US state and up to 50 keywords.");
     const p = parsed.data;
     const values = {
       titles: [...new Set(p.titles)],
       location: p.location || null,
       arrangements: p.remoteOk ? ["remote", "hybrid", "onsite"] : ["hybrid", "onsite"],
       openToRelocation: p.relocate,
+      homeState: p.homeState ? stateCode(p.homeState)?.toUpperCase() : p.homeState,
+      timeZone: p.timeZone ? timeZone(p.timeZone) : p.timeZone,
+      excludeIndustries: p.excludeIndustries,
+      excludeKeywords: p.excludeKeywords,
+      maxYearsRequired: p.maxYearsRequired,
+      minHourlyCents: p.minHourly == null ? p.minHourly : Math.round(p.minHourly * 100),
+      maxAgeDays: p.maxAgeDays,
       updatedAt: new Date(),
     };
     const userId = req.user.id;
@@ -113,7 +132,7 @@ export async function registerJobs(app: FastifyInstance, opts: { db: DatabaseHan
     return { checking: false, ...r };
   });
 
-  app.get<{ Querystring: { tier?: string; saved?: string } }>("/api/jobs", async (req, reply) => {
+  app.get<{ Querystring: { tier?: string; saved?: string; filtered?: string; offset?: string } }>("/api/jobs", async (req, reply) => {
     if (!req.user) return fail(reply, 401, "signed_out", "You are signed out.");
     const tier = ["qualified", "close", "stretch"].includes(req.query.tier ?? "") ? (req.query.tier as "qualified" | "close" | "stretch") : null;
     const rows = await as(req.user.id, (tx) =>
@@ -121,6 +140,8 @@ export async function registerJobs(app: FastifyInstance, opts: { db: DatabaseHan
         .select({
           id: jobMatches.id,
           postingId: jobPostings.id,
+          filtered: jobMatches.filtered,
+          hourlyPay: jobMatches.hourlyPay,
           tier: jobMatches.tier,
           score: jobMatches.score,
           reasons: jobMatches.reasons,
@@ -140,12 +161,13 @@ export async function registerJobs(app: FastifyInstance, opts: { db: DatabaseHan
         .innerJoin(jobPostings, eq(jobPostings.id, jobMatches.postingId))
         .where(
           and(
+            eq(jobMatches.filtered, req.query.filtered === "1"),
             req.query.saved === "1" ? inArray(jobMatches.status, ["saved", "preparing"]) : ne(jobMatches.status, "hidden"),
             tier ? eq(jobMatches.tier, tier) : sql`true`,
           ),
         )
-        .orderBy(desc(jobMatches.score))
-        .limit(100),
+        .orderBy(desc(jobMatches.score), jobMatches.id)
+        .limit(100).offset(Math.min(1000000, Math.max(0, parseInt(req.query.offset ?? "0", 10) || 0))),
     );
     return { jobs: rows };
   });
@@ -240,8 +262,8 @@ export async function registerJobs(app: FastifyInstance, opts: { db: DatabaseHan
       if (!p) return fail(reply, 404, "not_found", "That job is not listed any more. It may have closed. You can paste its text instead.");
       postingId = p.id;
     }
-    await opts.matcher.one(userId, postingId);
-    return reply.code(201).send({ postingId });
+    const filtered = await opts.matcher.one(userId, postingId);
+    return reply.code(201).send({ postingId, filtered });
   });
 
   // Remove a job you pasted (public jobs can only be hidden).

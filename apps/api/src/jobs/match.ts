@@ -1,3 +1,5 @@
+import { US_STATES } from "./states.ts";
+import { checkEligibility, type Eligibility } from "./eligibility.ts";
 import { normalise } from "@eos/ai";
 import type { schema } from "@eos/db";
 import type { ConfirmedProfile } from "../resume/build.ts";
@@ -23,6 +25,14 @@ export interface Preferences {
   location: string | null;
   remoteOk: boolean;
   relocate: boolean;
+  homeCity?: string | null;
+  homeState?: string | null;
+  timeZone?: string | null;
+  excludeIndustries?: string[];
+  excludeKeywords?: string[];
+  maxYearsRequired?: number | null;
+  minHourly?: number | null;
+  maxAgeDays?: number;
 }
 
 export interface MatchInput {
@@ -31,9 +41,13 @@ export interface MatchInput {
   location: string | null;
   remote: boolean;
   description: string;
+  payText?: string | null;
+  postedAt?: Date | null;
 }
 
 export interface MatchResult {
+  filtered: boolean;
+  hourlyPay: string | null;
   tier: Tier;
   score: number;
   reasons: Note[];
@@ -58,13 +72,6 @@ export function words(s: string): string[] {
     .map(stem);
 }
 
-const US_STATES: Record<string, string> = {
-  al: "alabama", ak: "alaska", az: "arizona", ar: "arkansas", ca: "california", co: "colorado", ct: "connecticut", de: "delaware", fl: "florida", ga: "georgia",
-  hi: "hawaii", id: "idaho", il: "illinois", in: "indiana", ia: "iowa", ks: "kansas", ky: "kentucky", la: "louisiana", me: "maine", md: "maryland",
-  ma: "massachusetts", mi: "michigan", mn: "minnesota", ms: "mississippi", mo: "missouri", mt: "montana", ne: "nebraska", nv: "nevada", nh: "new hampshire", nj: "new jersey",
-  nm: "new mexico", ny: "new york", nc: "north carolina", nd: "north dakota", oh: "ohio", ok: "oklahoma", or: "oregon", pa: "pennsylvania", ri: "rhode island", sc: "south carolina",
-  sd: "south dakota", tn: "tennessee", tx: "texas", ut: "utah", vt: "vermont", va: "virginia", wa: "washington", wv: "west virginia", wi: "wisconsin", wy: "wyoming", dc: "district of columbia",
-};
 const STATE_NAMES = new Set(Object.values(US_STATES));
 
 /** Is this place in the United States, as far as the text says? Null when it does not say. */
@@ -191,7 +198,14 @@ function titleScore(postTitle: string, t: ProfileTerms, weight: TitleWeights): {
 
 const list = (xs: string[], n = 4) => (xs.length <= n ? xs.join(", ") : `${xs.slice(0, n).join(", ")} and ${xs.length - n} more`);
 
-export function matchJob(p: MatchInput, terms: ProfileTerms, prefs: Preferences, weight: TitleWeights = flat): MatchResult | null {
+export function matchJob(
+  p: MatchInput,
+  terms: ProfileTerms,
+  prefs: Preferences,
+  weight: TitleWeights = flat,
+  eligibility: Eligibility = checkEligibility(p, prefs),
+): MatchResult | null {
+  if (eligibility.drop) return null;
   const where = locationFit(p, prefs);
   if (!where.ok) return null;
   const title = titleScore(p.title, terms, weight);
@@ -233,14 +247,8 @@ export function matchJob(p: MatchInput, terms: ProfileTerms, prefs: Preferences,
 
   // Years asked for, from lines that talk about experience.
   let yearsScore = 0.6;
-  const yearsWanted = reqs
-    .filter((r) => /experience|years/i.test(r))
-    .map((r) => r.match(/(\d{1,2})\s*\+?\s*(?:or more\s+)?years?/i)?.[1])
-    .filter((x): x is string => !!x)
-    .map(Number)
-    .filter((n) => n >= 1 && n <= 30);
-  if (yearsWanted.length) {
-    const want = Math.min(...yearsWanted);
+  const want = eligibility.years;
+  if (want !== null) {
     const have = terms.years ?? 0;
     if (have >= want) {
       yearsScore = 1;
@@ -266,7 +274,7 @@ export function matchJob(p: MatchInput, terms: ProfileTerms, prefs: Preferences,
     penalty += 0.12;
     gaps.push({ kind: "title", text: "A more senior title than you have held" });
   }
-  if (where.note) reasons.push(where.note);
+  if (where.note && !eligibility.onsite) reasons.push(where.note);
 
   // Either a strong title fit or a strong fit on what they ask for can carry a job.
   const byTitle = 0.5 * title.score + 0.35 * coverage + 0.15 * yearsScore;
@@ -277,5 +285,12 @@ export function matchJob(p: MatchInput, terms: ProfileTerms, prefs: Preferences,
   else if (score >= 0.42) tier = "close";
   else if (score >= 0.28 && (title.score >= 0.25 || skillsShown.length >= 2)) tier = "stretch";
   if (!tier) return null;
-  return { tier, score: Math.round(score * 1000) / 1000, reasons: reasons.slice(0, 5), gaps: gaps.slice(0, 4) };
+  return {
+    tier: eligibility.stretch ? "stretch" : tier,
+    score: Math.round(score * 1000) / 1000,
+    filtered: false,
+    hourlyPay: eligibility.hourlyPay,
+    reasons: [...reasons.slice(0, 5), ...eligibility.reasons],
+    gaps: [...gaps.slice(0, 4), ...eligibility.gaps],
+  };
 }
