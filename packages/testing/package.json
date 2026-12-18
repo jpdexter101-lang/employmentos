@@ -1,0 +1,10 @@
+{
+  "name": "@eos/testing",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Invented test files (resumes and so on). Every person and employer in here is made up.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

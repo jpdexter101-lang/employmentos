@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.data/
+.test-grounds/
+*.log
+.env
+.env.*
+!.env.example
+
+session/
+Share-*/
+Claude Code STATE.md
+HANDOFF_CODEX.md
+CLAUDE.md
+START_HERE.md
+*.pem
+*.key

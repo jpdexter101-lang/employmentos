@@ -1,0 +1,30 @@
+{
+  "name": "employmentos",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "AI employment agent: one truthful career profile, job discovery, application tracking and an inbox engine.",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build:web": "npm run build -w @eos/web",
+    "grounds:status": "node scripts/test-grounds-status.mjs",
+    "grounds": "node scripts/test-grounds-status.mjs && npm run build:web && node --import tsx apps/api/src/main.ts",
+    "start": "node --import tsx apps/api/src/main.ts",
+    "verify": "npm run typecheck && npm test && npm run build:web"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.3",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

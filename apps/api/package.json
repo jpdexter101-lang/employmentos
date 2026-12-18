@@ -1,0 +1,17 @@
+{
+  "name": "@eos/api",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@eos/ai": "*",
+    "@eos/db": "*",
+    "@eos/documents": "*",
+    "@eos/testing": "*",
+    "@fastify/cookie": "11.1.5",
+    "@fastify/static": "11.0.0",
+    "drizzle-orm": "0.45.3",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  }
+}
